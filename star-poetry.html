@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Star Poetry</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;1,400&display=swap" rel="stylesheet"/>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: #03050e; overflow: hidden; width: 100vw; height: 100vh; font-family: 'Cormorant Garamond', Georgia, serif; }
+canvas { display: block; position: absolute; top: 0; left: 0; }
+
+.float-word {
+  position: absolute;
+  pointer-events: none;
+  font-style: italic;
+  font-size: 1.1rem;
+  color: #f0e0a0;
+  text-shadow: 0 0 14px rgba(240,224,160,0.9);
+  white-space: nowrap;
+  z-index: 10;
+  transform: translateX(-50%);
+  animation: rise 1.8s ease forwards;
+}
+@keyframes rise {
+  0%   { opacity:0; transform:translateX(-50%) translateY(0); }
+  15%  { opacity:1; }
+  80%  { opacity:1; transform:translateX(-50%) translateY(-40px); }
+  100% { opacity:0; transform:translateX(-50%) translateY(-55px); }
+}
+
+#hint {
+  position: absolute;
+  bottom: 2rem; left: 50%;
+  transform: translateX(-50%);
+  font-style: italic; font-size: 0.9rem;
+  color: rgba(200,188,155,0.45);
+  letter-spacing: 0.07em;
+  pointer-events: none; white-space: nowrap; z-index: 10;
+}
+
+#counter {
+  position: absolute;
+  top: 1.4rem; right: 1.8rem;
+  font-style: italic; font-size: 0.8rem;
+  color: rgba(200,188,155,0.3);
+  letter-spacing: 0.1em; z-index: 10;
+}
+
+#overlay {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(3,5,14,0);
+  pointer-events: none;
+  transition: background 1.2s ease;
+  z-index: 20;
+}
+#overlay.active { background: rgba(3,5,14,0.88); pointer-events: all; }
+
+#poem-box {
+  text-align: center;
+  opacity: 0; transform: translateY(18px);
+  transition: opacity 0.9s ease 0.6s, transform 0.9s ease 0.6s;
+}
+#overlay.active #poem-box { opacity: 1; transform: translateY(0); }
+
+.pline {
+  font-size: clamp(1.1rem, 2.6vw, 1.5rem);
+  line-height: 2.1;
+  color: rgba(228,218,192,0.9);
+  letter-spacing: 0.03em;
+  opacity: 0; transition: opacity 0.8s ease;
+}
+.pline.show { opacity: 1; }
+.pline em { color: #f0c84a; font-style: italic; }
+
+#btn-reset {
+  margin-top: 2rem;
+  display: inline-block;
+  padding: 0.45rem 1.7rem;
+  background: none;
+  border: 1px solid rgba(200,148,58,0.35);
+  color: rgba(200,148,58,0.6);
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-style: italic; font-size: 0.9rem;
+  letter-spacing: 0.1em; cursor: pointer;
+  opacity: 0; transition: opacity 0.8s ease 2.4s, background 0.2s, color 0.2s;
+}
+#overlay.active #btn-reset { opacity: 1; }
+#btn-reset:hover { background: rgba(200,148,58,0.1); color: rgba(200,148,58,1); }
+</style>
+</head>
+<body>
+
+<canvas id="c"></canvas>
+<div id="hint"></div>
+<div id="counter">0 / 7</div>
+
+<div id="overlay">
+  <div id="poem-box">
+    <div id="poem-lines"></div>
+    <button id="btn-reset">seek again</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  // ── canvas setup ──────────────────────────────────────────────────────
+  var canvas = document.getElementById('c');
+  var ctx = canvas.getContext('2d');
+  var W = 0, H = 0;
+
+  // ── poem data ─────────────────────────────────────────────────────────
+  var WORDS = [
+    { word: 'silence',  hint: 'the quietest star'     },
+    { word: 'spills',   hint: 'a star that overflows'  },
+    { word: 'cold',     hint: 'a distant, fading star' },
+    { word: 'light',    hint: 'the oldest star'        },
+    { word: 'we',       hint: 'the star nearest home'  },
+    { word: 'carry',    hint: 'a wandering star'       },
+    { word: 'on',       hint: 'the smallest star'      }
+  ];
+
+  // poem line 1: "silence spills its cold light —"
+  // poem line 2: "we carry on"
+  var LINES = [
+    [ {i:0,pre:''    ,post:''  },
+      {i:1,pre:''    ,post:''  },
+      {i:2,pre:'its ',post:''  },
+      {i:3,pre:''    ,post:' —'} ],
+    [ {i:4,pre:'',post:''},
+      {i:5,pre:'',post:''},
+      {i:6,pre:'',post:''} ]
+  ];
+
+  // ── state ─────────────────────────────────────────────────────────────
+  var bgStars = [];
+  var hidden  = [];
+  var found   = [];
+
+  // ── build stars ───────────────────────────────────────────────────────
+  function buildBg() {
+    bgStars = [];
+    var n = Math.floor(W * H / 2800);
+    for (var i = 0; i < n; i++) {
+      bgStars.push({
+        x: Math.random() * W,
+        y: Math.random() * H * 0.9,
+        r: 0.3 + Math.random() * 1.0,
+        b: 0.3 + Math.random() * 0.7,
+        ph: Math.random() * 6.28,
+        sp: 0.5 + Math.random() * 1.5
+      });
+    }
+  }
+
+  function buildHidden() {
+    hidden = WORDS.map(function (pw, i) {
+      return {
+        idx: i,
+        word: pw.word,
+        hint: pw.hint,
+        x: (0.1 + Math.random() * 0.8) * W,
+        y: (0.07 + Math.random() * 0.72) * H,
+        found: false,
+        hovered: false
+      };
+    });
+  }
+
+  // ── draw ──────────────────────────────────────────────────────────────
+  function drawBg() {
+    var g = ctx.createRadialGradient(W*0.5, 0, 0, W*0.5, H*0.4, H);
+    g.addColorStop(0,   '#0b1525');
+    g.addColorStop(0.6, '#060a16');
+    g.addColorStop(1,   '#02030b');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    var mw = ctx.createLinearGradient(W*0.25, 0, W*0.75, H);
+    mw.addColorStop(0,   'rgba(70,90,150,0)');
+    mw.addColorStop(0.5, 'rgba(70,90,150,0.05)');
+    mw.addColorStop(1,   'rgba(70,90,150,0)');
+    ctx.fillStyle = mw;
+    ctx.fillRect(0, 0, W, H);
+
+    var hz = ctx.createLinearGradient(0, H*0.8, 0, H);
+    hz.addColorStop(0, 'rgba(2,3,11,0)');
+    hz.addColorStop(1, 'rgba(2,3,11,1)');
+    ctx.fillStyle = hz;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  function drawBgStar(s, t) {
+    var tw = 0.65 + 0.35 * Math.sin(t * s.sp + s.ph);
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, 6.28);
+    ctx.fillStyle = 'rgba(215,210,192,' + (s.b * tw) + ')';
+    ctx.fill();
+  }
+
+  function drawHidden(s) {
+    var col   = s.found   ? '125,198,125' : '208,172,75';
+    var gSize = s.hovered ? 22 : (s.found ? 12 : 10);
+    var gA    = s.found   ? 0.22 : (s.hovered ? 0.55 : 0.36);
+    var cSize = s.hovered ? 3.8  : (s.found ? 2.5 : 2.9);
+
+    var g = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, gSize);
+    g.addColorStop(0, 'rgba(' + col + ',' + gA + ')');
+    g.addColorStop(1, 'rgba(' + col + ',0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, gSize, 0, 6.28);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, cSize, 0, 6.28);
+    ctx.fillStyle = s.found
+      ? 'rgba(155,228,155,0.75)'
+      : (s.hovered ? 'rgba(255,226,105,1)' : 'rgba(235,206,90,0.9)');
+    ctx.fill();
+
+    if (!s.found) {
+      var len = s.hovered ? 8 : 5;
+      ctx.strokeStyle = s.hovered ? 'rgba(255,226,105,0.5)' : 'rgba(235,206,90,0.27)';
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.moveTo(s.x - len, s.y); ctx.lineTo(s.x + len, s.y);
+      ctx.moveTo(s.x, s.y - len); ctx.lineTo(s.x, s.y + len);
+      ctx.stroke();
+    }
+  }
+
+  // ── loop ──────────────────────────────────────────────────────────────
+  function loop(ts) {
+    var t = ts / 1000;
+    ctx.clearRect(0, 0, W, H);
+    drawBg();
+    for (var i = 0; i < bgStars.length; i++) drawBgStar(bgStars[i], t);
+    for (var j = 0; j < hidden.length;  j++) drawHidden(hidden[j]);
+    requestAnimationFrame(loop);
+  }
+
+  // ── hit test ──────────────────────────────────────────────────────────
+  function hit(mx, my) {
+    for (var i = 0; i < hidden.length; i++) {
+      var s = hidden[i];
+      if (s.found) continue;
+      var dx = s.x - mx, dy = s.y - my;
+      if (Math.sqrt(dx*dx + dy*dy) < 20) return s;
+    }
+    return null;
+  }
+
+  // ── events ────────────────────────────────────────────────────────────
+  canvas.addEventListener('mousemove', function (e) {
+    var h = hit(e.clientX, e.clientY);
+    for (var i = 0; i < hidden.length; i++) hidden[i].hovered = false;
+    if (h) h.hovered = true;
+    document.getElementById('hint').textContent = h ? h.hint : '';
+    canvas.style.cursor = h ? 'pointer' : 'default';
+  });
+
+  canvas.addEventListener('click', function (e) {
+    discover(hit(e.clientX, e.clientY));
+  });
+
+  canvas.addEventListener('touchstart', function (e) {
+    e.preventDefault();
+    var t = e.touches[0];
+    discover(hit(t.clientX, t.clientY));
+  }, { passive: false });
+
+  function discover(s) {
+    if (!s) return;
+    s.found = true;
+    s.hovered = false;
+    found.push(s.idx);
+    document.getElementById('hint').textContent = '';
+    document.getElementById('counter').textContent = found.length + ' / ' + WORDS.length;
+    floatWord(s.x, s.y, s.word);
+    if (found.length === WORDS.length) setTimeout(showPoem, 1200);
+  }
+
+  function floatWord(x, y, word) {
+    var el = document.createElement('div');
+    el.className = 'float-word';
+    el.textContent = word;
+    el.style.left = x + 'px';
+    el.style.top  = (y - 6) + 'px';
+    document.body.appendChild(el);
+    setTimeout(function () { el.parentNode && el.parentNode.removeChild(el); }, 1900);
+  }
+
+  // ── poem ──────────────────────────────────────────────────────────────
+  function showPoem() {
+    var container = document.getElementById('poem-lines');
+    container.innerHTML = '';
+    LINES.forEach(function (parts, li) {
+      var div = document.createElement('div');
+      div.className = 'pline';
+      div.innerHTML = parts.map(function (p) {
+        return p.pre + '<em>' + WORDS[p.i].word + '</em>' + p.post;
+      }).join(' ');
+      container.appendChild(div);
+      setTimeout(function () { div.classList.add('show'); }, 700 + li * 850);
+    });
+    document.getElementById('overlay').classList.add('active');
+  }
+
+  document.getElementById('btn-reset').addEventListener('click', function () {
+    found = [];
+    hidden.forEach(function (s) { s.found = false; s.hovered = false; });
+    document.getElementById('counter').textContent = '0 / ' + WORDS.length;
+    document.getElementById('overlay').classList.remove('active');
+  });
+
+  // ── resize + init ─────────────────────────────────────────────────────
+  function resize() {
+    W = canvas.width  = window.innerWidth;
+    H = canvas.height = window.innerHeight;
+  }
+
+  window.addEventListener('resize', function () {
+    resize();
+    buildBg();
+    buildHidden();
+    found = [];
+    document.getElementById('counter').textContent = '0 / ' + WORDS.length;
+  });
+
+  resize();
+  buildBg();
+  buildHidden();
+  requestAnimationFrame(loop);
+
+}());
+</script>
+</body>
+</html>
